@@ -2,6 +2,7 @@
   "domain": "shelly_history_sync",
   "name": "Shelly History Sync",
   "after_dependencies": ["shelly"],
+  "categories": ["energy"],
   "codeowners": ["@andrejflorjancic"],
   "config_flow": true,
   "dependencies": ["recorder"],
