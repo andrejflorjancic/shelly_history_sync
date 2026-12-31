@@ -1,0 +1,132 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Ta števec je že nastavljen.",
+      "no_meters": "Ni najdenega števca Shelly Pro 3EM, ki tukaj še ne bi bil nastavljen. Števec najprej dodajte v uradno integracijo Shelly.",
+      "not_triphase": "Ta števec ne uporablja trifaznega profila (triphase) ali pa so njegove entitete za energijo onemogočene. Podprt je samo trifazni profil.",
+      "reauth_successful": "Geslo je posodobljeno."
+    },
+    "error": {
+      "cannot_connect": "Povezava s števcem ni uspela. Preverite, ali je dosegljiv.",
+      "invalid_auth": "Geslo ni pravilno.",
+      "nothing_selected": "Izberite vsaj eno entiteto ali vklopite netiranje faz.",
+      "wrong_device": "Na tem naslovu se je odzvala druga naprava. Preverite naslov števca v integraciji Shelly."
+    },
+    "step": {
+      "password": {
+        "title": "Geslo števca",
+        "description": "Naprava {name} zahteva prijavo.",
+        "data": {
+          "password": "Geslo"
+        },
+        "data_description": {
+          "password": "Geslo, ki ste ga nastavili v spletnem vmesniku števca."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Geslo števca",
+        "description": "Naprava {name} ni sprejela shranjenega gesla.",
+        "data": {
+          "password": "Geslo"
+        },
+        "data_description": {
+          "password": "Geslo, ki ste ga nastavili v spletnem vmesniku števca."
+        }
+      },
+      "settings": {
+        "title": "Nastavitve",
+        "description": "Poskusni zagon naj ostane vklopljen, dokler ne preverite prvega poročila.",
+        "data": {
+          "sensors": "Entitete za popravilo",
+          "dry_run": "Poskusni zagon",
+          "auto_sync": "Sinhronizacija po zagonu Home Assistanta",
+          "startup_delay": "Zamik po zagonu",
+          "phase_netting": "Netiranje faz",
+          "lookback_days": "Obdobje preverjanja",
+          "tolerance": "Dovoljena razlika"
+        },
+        "data_description": {
+          "sensors": "Na seznamu so samo omogočene entitete tega števca.",
+          "dry_run": "Samo poročilo o tem, kaj bi se spremenilo. V bazo se nič ne zapiše.",
+          "auto_sync": "Po vsakem zagonu poišče izpad in ga popravi, ko je znova zabeležena ena polna ura.",
+          "startup_delay": "Čas, da postaneta omrežje in števec dosegljiva.",
+          "phase_netting": "Doda dve statistiki s prejemom in oddajo, netiranima prek treh faz, na primer za sončno elektrarno. Obstoječe entitete se ne spremenijo. Posodablja se vsako uro, ko je poskusni zagon izklopljen.",
+          "lookback_days": "Kako daleč nazaj naj išče manjkajoče ure. Števec hrani podatke vsaj 45 dni.",
+          "tolerance": "Če se števec in baza v času izpada razlikujeta za več kot toliko, se izpad preskoči."
+        }
+      },
+      "user": {
+        "title": "Izbira števca",
+        "description": "Naslov se prevzame iz uradne integracije Shelly.",
+        "data": {
+          "device": "Shelly Pro 3EM"
+        },
+        "data_description": {
+          "device": "Števci, ki so tukaj že nastavljeni, niso na seznamu."
+        }
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "sync_now": {
+        "name": "Sinhroniziraj zdaj"
+      }
+    }
+  },
+  "exceptions": {
+    "entry_not_loaded": {
+      "message": "Konfiguracijski vnos {entry_id} ne obstaja ali ni naložen."
+    },
+    "sync_failed": {
+      "message": "Sinhronizacija ni uspela: {error}"
+    }
+  },
+  "options": {
+    "abort": {
+      "no_meters": "Števca ni v integraciji Shelly."
+    },
+    "error": {
+      "nothing_selected": "Izberite vsaj eno entiteto ali vklopite netiranje faz."
+    },
+    "step": {
+      "init": {
+        "title": "Nastavitve",
+        "data": {
+          "sensors": "Entitete za popravilo",
+          "dry_run": "Poskusni zagon",
+          "auto_sync": "Sinhronizacija po zagonu Home Assistanta",
+          "startup_delay": "Zamik po zagonu",
+          "phase_netting": "Netiranje faz",
+          "lookback_days": "Obdobje preverjanja",
+          "tolerance": "Dovoljena razlika"
+        },
+        "data_description": {
+          "sensors": "Na seznamu so samo omogočene entitete tega števca.",
+          "dry_run": "Samo poročilo o tem, kaj bi se spremenilo. V bazo se nič ne zapiše.",
+          "auto_sync": "Po vsakem zagonu poišče izpad in ga popravi, ko je znova zabeležena ena polna ura.",
+          "startup_delay": "Čas, da postaneta omrežje in števec dosegljiva.",
+          "phase_netting": "Doda dve statistiki s prejemom in oddajo, netiranima prek treh faz, na primer za sončno elektrarno. Obstoječe entitete se ne spremenijo. Posodablja se vsako uro, ko je poskusni zagon izklopljen.",
+          "lookback_days": "Kako daleč nazaj naj išče manjkajoče ure. Števec hrani podatke vsaj 45 dni.",
+          "tolerance": "Če se števec in baza v času izpada razlikujeta za več kot toliko, se izpad preskoči."
+        }
+      }
+    }
+  },
+  "services": {
+    "sync": {
+      "name": "Sinhroniziraj zgodovino",
+      "description": "Poišče manjkajoče statistike in jih zapolni iz zgodovine števca. Vrne podrobno poročilo.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Števec",
+          "description": "Števec za sinhronizacijo."
+        },
+        "dry_run": {
+          "name": "Poskusni zagon",
+          "description": "Za ta zagon preglasi nastavitev poskusnega zagona."
+        }
+      }
+    }
+  }
+}

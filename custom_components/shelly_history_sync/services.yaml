@@ -1,0 +1,11 @@
+sync:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: shelly_history_sync
+    dry_run:
+      required: false
+      selector:
+        boolean:

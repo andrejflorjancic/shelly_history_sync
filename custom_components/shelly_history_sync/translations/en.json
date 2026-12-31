@@ -1,0 +1,132 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "This meter is already set up.",
+      "no_meters": "No Shelly Pro 3EM was found that isn't set up here already. Add the meter to the official Shelly integration first.",
+      "not_triphase": "This meter does not use the triphase profile, or its energy entities are disabled. Only the triphase profile is supported.",
+      "reauth_successful": "The password was updated."
+    },
+    "error": {
+      "cannot_connect": "Can't connect to the meter. Check that it is online.",
+      "invalid_auth": "The password is wrong.",
+      "nothing_selected": "Select at least one entity or turn on phase netting.",
+      "wrong_device": "A different device answered at this address. Check the meter's address in the Shelly integration."
+    },
+    "step": {
+      "password": {
+        "title": "Meter password",
+        "description": "Authentication is turned on for {name}.",
+        "data": {
+          "password": "Password"
+        },
+        "data_description": {
+          "password": "The password you set in the meter's web interface."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Meter password",
+        "description": "{name} did not accept the stored password.",
+        "data": {
+          "password": "Password"
+        },
+        "data_description": {
+          "password": "The password you set in the meter's web interface."
+        }
+      },
+      "settings": {
+        "title": "Settings",
+        "description": "Keep dry run turned on until you have checked the first report.",
+        "data": {
+          "sensors": "Entities to repair",
+          "dry_run": "Dry run",
+          "auto_sync": "Sync after Home Assistant starts",
+          "startup_delay": "Delay after start",
+          "phase_netting": "Phase netting",
+          "lookback_days": "Period to check",
+          "tolerance": "Allowed difference"
+        },
+        "data_description": {
+          "sensors": "Only enabled entities of this meter are listed.",
+          "dry_run": "Only report what would change. Nothing is written to the database.",
+          "auto_sync": "Look for an outage after every start and repair it as soon as one full hour has been recorded again.",
+          "startup_delay": "Time to wait for the network and the meter.",
+          "phase_netting": "Add two statistics with import and export netted across the three phases, for example for solar. Existing entities are not changed. Updated every hour while dry run is off.",
+          "lookback_days": "How far back to look for missing hours. The meter keeps at least 45 days.",
+          "tolerance": "If the meter and the database differ by more than this over an outage, it is skipped."
+        }
+      },
+      "user": {
+        "title": "Select a meter",
+        "description": "The address is taken from the official Shelly integration.",
+        "data": {
+          "device": "Shelly Pro 3EM"
+        },
+        "data_description": {
+          "device": "Meters that are already set up here are not listed."
+        }
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "sync_now": {
+        "name": "Sync now"
+      }
+    }
+  },
+  "exceptions": {
+    "entry_not_loaded": {
+      "message": "The config entry {entry_id} doesn't exist or isn't loaded."
+    },
+    "sync_failed": {
+      "message": "The sync failed: {error}"
+    }
+  },
+  "options": {
+    "abort": {
+      "no_meters": "The meter was not found in the Shelly integration."
+    },
+    "error": {
+      "nothing_selected": "Select at least one entity or turn on phase netting."
+    },
+    "step": {
+      "init": {
+        "title": "Settings",
+        "data": {
+          "sensors": "Entities to repair",
+          "dry_run": "Dry run",
+          "auto_sync": "Sync after Home Assistant starts",
+          "startup_delay": "Delay after start",
+          "phase_netting": "Phase netting",
+          "lookback_days": "Period to check",
+          "tolerance": "Allowed difference"
+        },
+        "data_description": {
+          "sensors": "Only enabled entities of this meter are listed.",
+          "dry_run": "Only report what would change. Nothing is written to the database.",
+          "auto_sync": "Look for an outage after every start and repair it as soon as one full hour has been recorded again.",
+          "startup_delay": "Time to wait for the network and the meter.",
+          "phase_netting": "Add two statistics with import and export netted across the three phases, for example for solar. Existing entities are not changed. Updated every hour while dry run is off.",
+          "lookback_days": "How far back to look for missing hours. The meter keeps at least 45 days.",
+          "tolerance": "If the meter and the database differ by more than this over an outage, it is skipped."
+        }
+      }
+    }
+  },
+  "services": {
+    "sync": {
+      "name": "Sync history",
+      "description": "Finds missing statistics and fills them from the meter's history. Returns a detailed report.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Meter",
+          "description": "The meter to sync."
+        },
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Overrides the dry run setting for this run."
+        }
+      }
+    }
+  }
+}

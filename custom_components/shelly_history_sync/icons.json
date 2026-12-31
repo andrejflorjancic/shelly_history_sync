@@ -1,0 +1,14 @@
+{
+  "entity": {
+    "button": {
+      "sync_now": {
+        "default": "mdi:database-sync"
+      }
+    }
+  },
+  "services": {
+    "sync": {
+      "service": "mdi:database-sync"
+    }
+  }
+}

@@ -1,0 +1,2 @@
+# Home Assistant 2026.11 or later. Use the version that matches yours.
+pytest-homeassistant==2026.12.4

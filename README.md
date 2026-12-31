@@ -1,0 +1,115 @@
+# Shelly History Sync
+
+A Home Assistant integration that fills gaps in the long-term statistics of a
+**Shelly Pro 3EM** after Home Assistant was down. The meter keeps recording once a
+minute, so the missing hours can be read back from it.
+
+- Repairs the statistics of the entities you already have. No duplicate sensors.
+- Spreads the energy spike after an outage over the hours in which it was used.
+- Writes only through Home Assistant's own statistics functions, never with SQL.
+- Starts in dry run mode: you see a report before anything is changed.
+- Everything is set up in the UI.
+
+## Requirements
+
+- Home Assistant 2025.11 or later
+- A Shelly Pro 3EM in the **triphase** profile, set up in the official Shelly
+  integration
+
+Gen1 meters (Shelly 3EM) and the monophase profile are not supported.
+
+## Installation
+
+1. In HACS, open the menu at the top right and select **Custom repositories**.
+2. Enter `https://github.com/YOUR_GITHUB_USERNAME/shelly_history_sync`, select the
+   type **Integration** and add it.
+3. Find **Shelly History Sync** in HACS, download it and restart Home Assistant.
+4. Go to **Settings > Devices & services > Add integration** and select
+   **Shelly History Sync**.
+5. Select your meter. You are only asked for a password if the meter needs one.
+
+## First run
+
+**Make a backup of your database first.** Imported statistics can't be undone with a
+button.
+
+1. Leave **Dry run** turned on.
+2. Press **Sync now** on the device page of the integration.
+3. Read the report in the notifications. For every outage it shows:
+   - the number of missing hours
+   - the energy according to the meter and according to the database
+   - the calculated final sum next to the one in the database
+
+   The two should be almost the same. Small differences are normal, because Home
+   Assistant always trails the meter by up to a minute.
+4. If it looks right, turn off **Dry run** in the options and press **Sync now**
+   again.
+
+The action `shelly_history_sync.sync` returns the same report with the new sum of
+every hour. Its `dry_run` field overrides the option for one run.
+
+## How energy is repaired
+
+| Hour | 08 | 09 | 10 | 11 | 12 | 13 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Before | 0.5 kWh | 0.2 kWh | 0 | 0 | 0 | **4.6 kWh** |
+| After | 0.5 kWh | 0.6 kWh | 1.1 kWh | 0.9 kWh | 1.2 kWh | 1.0 kWh |
+
+When Home Assistant starts, it fills the hours it missed by repeating the last known
+values. That is why they often show 0 kWh and a flat line instead of nothing at all.
+An hour counts as missing if it is empty, or if none of the meter's entities changed.
+
+The last complete hour before the outage and the first hour after it are fixed
+points. Only the hours between them get a new sum, so later days can't change.
+
+An outage is skipped if the meter and the database disagree by more than the allowed
+difference, for example after the meter was reset. If the meter no longer has all
+the records, known hours are filled and the rest of the energy stays in the first
+hour after the outage. The report tells you in both cases.
+
+Voltage, current and power are replaced for the same hours, including the two at
+either end that were only recorded in part.
+
+## Options
+
+| Option | Default | |
+| --- | --- | --- |
+| Entities to repair | all | Enabled entities for energy, power, current and voltage |
+| Dry run | on | Report only |
+| Sync after Home Assistant starts | off | Repairs an outage once a full hour has been recorded again |
+| Delay after start | 10 min | |
+| Phase netting | off | See below |
+| Period to check | 30 days | Up to 60 |
+| Allowed difference | 5 % | Differences below 0.1 kWh are always accepted |
+
+### Phase netting
+
+The official integration has no phase-netted energy, so this adds two statistics,
+*net import* and *net export*, which you can select in the Energy dashboard. Import
+and export of the three phases are offset against each other for every minute. Your
+utility meter may do this over a different interval. While dry run is off, they are
+updated every hour.
+
+## Good to know
+
+- **Only long-term statistics are filled.** The Energy dashboard and statistics
+  graphs are repaired. The detailed history graph still shows the gap.
+- **Voltage, current and per-phase energy are disabled by default** in the Shelly
+  integration. An entity can only be repaired if it was enabled before the outage.
+- **Short outages** in which no full hour is missing are not touched.
+- **Right after a restart** the report may say that an outage can't be repaired yet.
+  Home Assistant first has to record one full hour.
+- **Cost sensors** of the Energy dashboard are separate entities and not corrected.
+- **The meter's clock must be right.** If the meter has no internet access, give it a
+  local NTP server. The sync refuses to run if the clock is off by over two minutes.
+- The meter keeps at least 45 days. Data is requested in pieces of six hours, because
+  firmware 2.x returns nothing for large exports.
+
+## Development
+
+```shell
+pip install -r requirements_test.txt
+pytest
+```
+
+The tests run Home Assistant's real recorder against a simulated meter.
