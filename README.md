@@ -21,7 +21,7 @@ Gen1 meters (Shelly 3EM) and the monophase profile are not supported.
 ## Installation
 
 1. In HACS, open the menu at the top right and select **Custom repositories**.
-2. Enter `https://github.com/YOUR_GITHUB_USERNAME/shelly_history_sync`, select the
+2. Enter `https://github.com/andrejflorjancic/shelly_history_sync`, select the
    type **Integration** and add it.
 3. Find **Shelly History Sync** in HACS, download it and restart Home Assistant.
 4. Go to **Settings > Devices & services > Add integration** and select
