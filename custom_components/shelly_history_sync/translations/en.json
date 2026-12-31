@@ -39,18 +39,22 @@
         "data": {
           "sensors": "Entities to repair",
           "dry_run": "Dry run",
-          "auto_sync": "Sync after Home Assistant starts",
-          "startup_delay": "Delay after start",
+          "auto_sync": "Sync automatically",
+          "startup_delay": "Delay before the sync",
           "phase_netting": "Phase netting",
+          "sync_derived": "Repair calculated sensors",
+          "exclude_derived": "Calculated sensors to leave alone",
           "lookback_days": "Period to check",
           "tolerance": "Allowed difference"
         },
         "data_description": {
           "sensors": "Only enabled entities of this meter are listed.",
           "dry_run": "Only report what would change. Nothing is written to the database.",
-          "auto_sync": "Look for an outage after every start and repair it as soon as one full hour has been recorded again.",
+          "auto_sync": "Look for an outage after every start, and when the meter is back after more than an hour, and repair it as soon as one full hour has been recorded again.",
           "startup_delay": "Time to wait for the network and the meter.",
           "phase_netting": "Add two statistics with import and export netted across the three phases, for example for solar. Existing entities are not changed. Updated every hour while dry run is off.",
+          "sync_derived": "Also repair group and template sensors that are calculated from this meter. They are found automatically.",
+          "exclude_derived": "Group and template sensors whose statistics must not be changed.",
           "lookback_days": "How far back to look for missing hours. The meter keeps at least 45 days.",
           "tolerance": "If the meter and the database differ by more than this over an outage, it is skipped."
         }
@@ -78,6 +82,9 @@
     "entry_not_loaded": {
       "message": "The config entry {entry_id} doesn't exist or isn't loaded."
     },
+    "no_meters_loaded": {
+      "message": "No meter is set up, or none of them is loaded."
+    },
     "sync_failed": {
       "message": "The sync failed: {error}"
     }
@@ -95,18 +102,22 @@
         "data": {
           "sensors": "Entities to repair",
           "dry_run": "Dry run",
-          "auto_sync": "Sync after Home Assistant starts",
-          "startup_delay": "Delay after start",
+          "auto_sync": "Sync automatically",
+          "startup_delay": "Delay before the sync",
           "phase_netting": "Phase netting",
+          "sync_derived": "Repair calculated sensors",
+          "exclude_derived": "Calculated sensors to leave alone",
           "lookback_days": "Period to check",
           "tolerance": "Allowed difference"
         },
         "data_description": {
           "sensors": "Only enabled entities of this meter are listed.",
           "dry_run": "Only report what would change. Nothing is written to the database.",
-          "auto_sync": "Look for an outage after every start and repair it as soon as one full hour has been recorded again.",
+          "auto_sync": "Look for an outage after every start, and when the meter is back after more than an hour, and repair it as soon as one full hour has been recorded again.",
           "startup_delay": "Time to wait for the network and the meter.",
           "phase_netting": "Add two statistics with import and export netted across the three phases, for example for solar. Existing entities are not changed. Updated every hour while dry run is off.",
+          "sync_derived": "Also repair group and template sensors that are calculated from this meter. They are found automatically.",
+          "exclude_derived": "Group and template sensors whose statistics must not be changed.",
           "lookback_days": "How far back to look for missing hours. The meter keeps at least 45 days.",
           "tolerance": "If the meter and the database differ by more than this over an outage, it is skipped."
         }
@@ -125,6 +136,16 @@
         "dry_run": {
           "name": "Dry run",
           "description": "Overrides the dry run setting for this run."
+        }
+      }
+    },
+    "sync_all": {
+      "name": "Sync all meters",
+      "description": "Syncs all meters one after the other, then repairs the group and template sensors that are calculated from them. Returns a detailed report.",
+      "fields": {
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Overrides the dry run setting of all meters for this run."
         }
       }
     }

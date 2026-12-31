@@ -23,6 +23,8 @@ SETTINGS = {
     "auto_sync": True,
     "startup_delay": 5,
     "phase_netting": False,
+    "sync_derived": True,
+    "exclude_derived": [],
     "lookback_days": 14,
     "tolerance": 3,
 }

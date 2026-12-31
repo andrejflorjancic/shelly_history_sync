@@ -5,8 +5,10 @@ This module has no Home Assistant dependencies, so it can be tested on its own.
 
 from __future__ import annotations
 
+from array import array
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from math import nan
 
 HOUR = 3600
 RECORDS_PER_HOUR = 60
@@ -99,10 +101,14 @@ class HourData:
     measurements: dict[str, Spread] = field(default_factory=dict)
     net_import: float = 0.0
     net_export: float = 0.0
+    series: dict[str, array[float]] = field(default_factory=dict)
+    """One value per minute of the hour, NaN if missing. Only kept on request."""
+    _minute: int | None = field(default=None, repr=False)
 
-    def add(self, values: dict[str, float]) -> None:
-        """Add a one-minute record."""
+    def add(self, values: dict[str, float], keep_minute: int | None = None) -> None:
+        """Add a one-minute record, and keep its values if the minute is given."""
         self.minutes += 1
+        self._minute = keep_minute
         consumed = returned = current = 0.0
         for phase in PHASES:
             active = values[f"{phase}_total_act_energy"]
@@ -153,15 +159,26 @@ class HourData:
 
     def _add_energy(self, name: str, value: float) -> None:
         self.energy[name] = self.energy.get(name, 0.0) + value
+        self._keep(name, value)
 
     def _add_measurement(self, name: str, mean: float, low: float, high: float) -> None:
         self.measurements.setdefault(name, Spread()).add(mean, low, high)
+        self._keep(name, mean)
+
+    def _keep(self, name: str, value: float) -> None:
+        if self._minute is None:
+            return
+        if name not in self.series:
+            self.series[name] = array("d", [nan]) * RECORDS_PER_HOUR
+        self.series[name][self._minute] = value
 
 
-def aggregate(hours: dict[int, HourData], records: Iterable[Record]) -> None:
+def aggregate(
+    hours: dict[int, HourData], records: Iterable[Record], keep_minutes: bool = False
+) -> None:
     """Add records to the hour (in UTC) they belong to."""
     for timestamp, values in records:
         hour = timestamp - timestamp % HOUR
         if hour not in hours:
             hours[hour] = HourData()
-        hours[hour].add(values)
+        hours[hour].add(values, (timestamp - hour) // 60 if keep_minutes else None)

@@ -15,9 +15,10 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_DEVICE, CONF_PASSWORD
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.selector import (
     BooleanSelector,
+    EntityFilterSelectorConfig,
     EntitySelector,
     EntitySelectorConfig,
     NumberSelector,
@@ -35,17 +36,20 @@ from homeassistant.helpers.selector import (
 from .const import (
     CONF_AUTO_SYNC,
     CONF_DRY_RUN,
+    CONF_EXCLUDE_DERIVED,
     CONF_LOOKBACK_DAYS,
     CONF_MAC,
     CONF_PHASE_NETTING,
     CONF_SENSORS,
     CONF_STARTUP_DELAY,
+    CONF_SYNC_DERIVED,
     CONF_TOLERANCE,
     DEFAULT_AUTO_SYNC,
     DEFAULT_DRY_RUN,
     DEFAULT_LOOKBACK_DAYS,
     DEFAULT_PHASE_NETTING,
     DEFAULT_STARTUP_DELAY,
+    DEFAULT_SYNC_DERIVED,
     DEFAULT_TOLERANCE,
     DOMAIN,
     LOGGER,
@@ -54,6 +58,7 @@ from .const import (
     SHELLY_DOMAIN,
 )
 from .coordinator import async_create_client, async_get_sensors
+from .derived_discovery import PLATFORMS
 from .shelly_client import ShellyAuthError, ShellyError
 
 PASSWORD_SCHEMA = vol.Schema(
@@ -111,6 +116,18 @@ def _settings_schema(sensors: Mapping[str, str]) -> vol.Schema:
             vol.Required(
                 CONF_PHASE_NETTING, default=DEFAULT_PHASE_NETTING
             ): BooleanSelector(),
+            vol.Required(
+                CONF_SYNC_DERIVED, default=DEFAULT_SYNC_DERIVED
+            ): BooleanSelector(),
+            vol.Optional(CONF_EXCLUDE_DERIVED): EntitySelector(
+                EntitySelectorConfig(
+                    filter=[
+                        EntityFilterSelectorConfig(integration=name, domain="sensor")
+                        for name in PLATFORMS
+                    ],
+                    multiple=True,
+                )
+            ),
             vol.Required(CONF_LOOKBACK_DAYS, default=DEFAULT_LOOKBACK_DAYS): _number(
                 1, MAX_LOOKBACK_DAYS, "d"
             ),
@@ -121,16 +138,23 @@ def _settings_schema(sensors: Mapping[str, str]) -> vol.Schema:
     )
 
 
-def _to_options(user_input: dict[str, Any], sensors: Mapping[str, str]) -> dict:
+def _to_options(
+    hass: HomeAssistant, user_input: dict[str, Any], sensors: Mapping[str, str]
+) -> dict:
     """Convert form data to options.
 
-    Sensors are stored by their key on the meter, so that renaming an entity
-    doesn't break anything.
+    Sensors are stored by their key on the meter, and other entities by their ID in
+    the registry if they have one, so that renaming an entity doesn't break anything.
     """
     selected = set(user_input.get(CONF_SENSORS, []))
+    registry = er.async_get(hass)
     return {
         **user_input,
         CONF_SENSORS: [key for key, name in sensors.items() if name in selected],
+        CONF_EXCLUDE_DERIVED: [
+            entry.id if (entry := registry.async_get(entity_id)) else entity_id
+            for entity_id in user_input.get(CONF_EXCLUDE_DERIVED, [])
+        ],
         **{
             key: int(user_input[key])
             for key in (CONF_STARTUP_DELAY, CONF_LOOKBACK_DAYS, CONF_TOLERANCE)
@@ -247,7 +271,7 @@ class HistorySyncConfigFlow(ConfigFlow, domain=DOMAIN):
         sensors = async_get_sensors(self.hass, self._mac)
         errors = {}
         if user_input is not None:
-            options = _to_options(user_input, sensors)
+            options = _to_options(self.hass, user_input, sensors)
             if options[CONF_SENSORS] or options[CONF_PHASE_NETTING]:
                 data = {CONF_MAC: self._mac}
                 if self._password:
@@ -306,7 +330,7 @@ class HistorySyncOptionsFlow(OptionsFlowWithReload):
             return self.async_abort(reason="no_meters")
         errors = {}
         if user_input is not None:
-            options = _to_options(user_input, sensors)
+            options = _to_options(self.hass, user_input, sensors)
             if options[CONF_SENSORS] or options[CONF_PHASE_NETTING]:
                 return self.async_create_entry(data=options)
             errors["base"] = "nothing_selected"
@@ -314,6 +338,12 @@ class HistorySyncOptionsFlow(OptionsFlowWithReload):
         current = dict(self.config_entry.options)
         current[CONF_SENSORS] = [
             sensors[key] for key in current.get(CONF_SENSORS, []) if key in sensors
+        ]
+        registry = er.async_get(self.hass)
+        current[CONF_EXCLUDE_DERIVED] = [
+            entity_id
+            for item in current.get(CONF_EXCLUDE_DERIVED, [])
+            if (entity_id := er.async_resolve_entity_id(registry, item))
         ]
         return self.async_show_form(
             step_id="init",

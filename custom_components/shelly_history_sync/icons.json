@@ -9,6 +9,9 @@
   "services": {
     "sync": {
       "service": "mdi:database-sync"
+    },
+    "sync_all": {
+      "service": "mdi:database-sync-outline"
     }
   }
 }

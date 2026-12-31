@@ -21,6 +21,8 @@ CONF_STARTUP_DELAY: Final = "startup_delay"
 CONF_LOOKBACK_DAYS: Final = "lookback_days"
 CONF_TOLERANCE: Final = "tolerance"
 CONF_PHASE_NETTING: Final = "phase_netting"
+CONF_SYNC_DERIVED: Final = "sync_derived"
+CONF_EXCLUDE_DERIVED: Final = "exclude_derived"
 
 DEFAULT_DRY_RUN: Final = True
 DEFAULT_AUTO_SYNC: Final = False
@@ -28,10 +30,12 @@ DEFAULT_STARTUP_DELAY: Final = 10
 DEFAULT_LOOKBACK_DAYS: Final = 30
 DEFAULT_TOLERANCE: Final = 5
 DEFAULT_PHASE_NETTING: Final = False
+DEFAULT_SYNC_DERIVED: Final = True
 
 MAX_LOOKBACK_DAYS: Final = 60
 
 SERVICE_SYNC: Final = "sync"
+SERVICE_SYNC_ALL: Final = "sync_all"
 ATTR_CONFIG_ENTRY_ID: Final = "config_entry_id"
 
 HOUR: Final = 3600
@@ -51,6 +55,13 @@ MAX_CLOCK_DRIFT_SECONDS: Final = 120
 # How often an automatic run is repeated (once an hour) while it is still waiting
 # for the first complete hour after an outage, or for the meter to come online.
 MAX_AUTO_RETRIES: Final = 24
+
+# After automatic syncs, wait this long for other meters before the sensors that
+# combine them are repaired.
+DERIVED_DEBOUNCE_SECONDS: Final = 15
+
+# A meter that was away for less than this can't have missed a full hour.
+MIN_RECOVERY_SECONDS: Final = HOUR
 
 # Entities of the official Shelly integration that can be filled. The key is the
 # part of the entity's unique ID after the MAC address.

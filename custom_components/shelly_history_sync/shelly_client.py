@@ -106,12 +106,15 @@ class ShellyClient:
         ]
         return min(blocks, default=None)
 
-    async def async_get_hours(self, start: int, end: int) -> dict[int, HourData]:
+    async def async_get_hours(
+        self, start: int, end: int, keep_minutes: bool = False
+    ) -> dict[int, HourData]:
         """Return hourly values for the full hours in [start, end)."""
         hours: dict[int, HourData] = {}
         for chunk_start in range(start, end, CHUNK_SECONDS):
             chunk_end = min(chunk_start + CHUNK_SECONDS, end)
-            aggregate(hours, await self._async_get_records(chunk_start, chunk_end))
+            records = await self._async_get_records(chunk_start, chunk_end)
+            aggregate(hours, records, keep_minutes)
         return hours
 
     async def _async_get_records(self, start: int, end: int) -> list[Record]:

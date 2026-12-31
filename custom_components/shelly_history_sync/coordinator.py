@@ -10,14 +10,28 @@ from typing import Any
 
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT
-from homeassistant.core import CALLBACK_TYPE, CoreState, HomeAssistant, callback
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_PORT,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    CoreState,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_point_in_utc_time,
+    async_track_state_change_event,
     async_track_time_change,
 )
 from homeassistant.helpers.start import async_at_started
@@ -27,17 +41,20 @@ from . import recorder_io
 from .const import (
     CONF_AUTO_SYNC,
     CONF_DRY_RUN,
+    CONF_EXCLUDE_DERIVED,
     CONF_LOOKBACK_DAYS,
     CONF_MAC,
     CONF_PHASE_NETTING,
     CONF_SENSORS,
     CONF_STARTUP_DELAY,
+    CONF_SYNC_DERIVED,
     CONF_TOLERANCE,
     DEFAULT_AUTO_SYNC,
     DEFAULT_DRY_RUN,
     DEFAULT_LOOKBACK_DAYS,
     DEFAULT_PHASE_NETTING,
     DEFAULT_STARTUP_DELAY,
+    DEFAULT_SYNC_DERIVED,
     DEFAULT_TOLERANCE,
     DOMAIN,
     ENERGY_SENSORS,
@@ -47,11 +64,13 @@ from .const import (
     MAX_CLOCK_DRIFT_SECONDS,
     MAX_LOOKBACK_DAYS,
     MEASUREMENT_SENSORS,
+    MIN_RECOVERY_SECONDS,
     MIN_TOLERANCE_KWH,
     NATIVE_UNITS,
     SETTLE_MINUTES,
     SHELLY_DOMAIN,
 )
+from .derived_sync import DATA_DERIVED, MeterResult
 from .meter_data import RECORDS_PER_HOUR, HourData
 from .planner import (
     EnergyRow,
@@ -160,6 +179,72 @@ class HistorySyncCoordinator:
         """Return True if phase-netted energy is enabled."""
         return self.entry.options.get(CONF_PHASE_NETTING, DEFAULT_PHASE_NETTING)
 
+    @property
+    def sync_derived(self) -> bool:
+        """Return True if sensors that are calculated from this meter are repaired."""
+        return self.entry.options.get(CONF_SYNC_DERIVED, DEFAULT_SYNC_DERIVED)
+
+    @property
+    def lookback_days(self) -> int:
+        """Return the number of days to check."""
+        return self.entry.options.get(CONF_LOOKBACK_DAYS, DEFAULT_LOOKBACK_DAYS)
+
+    @property
+    def tolerance(self) -> int:
+        """Return the allowed difference in percent."""
+        return self.entry.options.get(CONF_TOLERANCE, DEFAULT_TOLERANCE)
+
+    @property
+    def name(self) -> str:
+        """Return the name of the meter."""
+        return self.entry.title
+
+    @property
+    def is_syncing(self) -> bool:
+        """Return True while a sync is running."""
+        return self._lock.locked()
+
+    # Used for sensors that are calculated from this meter
+
+    @callback
+    def async_get_sources(self) -> dict[str, str]:
+        """Return the enabled entities by the name of the value in the records."""
+        names = ENERGY_SENSORS | MEASUREMENT_SENSORS
+        return {
+            names[key]: entity_id
+            for key, entity_id in async_get_sensors(self.hass, self.mac).items()
+        }
+
+    @callback
+    def async_get_selected(self) -> set[str]:
+        """Return the entities that are selected for repair."""
+        sensors = async_get_sensors(self.hass, self.mac)
+        return {
+            sensors[key]
+            for key in self.entry.options.get(CONF_SENSORS, [])
+            if key in sensors
+        }
+
+    @callback
+    def async_get_excluded(self) -> set[str]:
+        """Return the calculated sensors that must not be changed."""
+        registry = er.async_get(self.hass)
+        return {
+            entity_id
+            for item in self.entry.options.get(CONF_EXCLUDE_DERIVED, [])
+            if (entity_id := er.async_resolve_entity_id(registry, item))
+        }
+
+    async def async_get_minutes(self, needed: set[int]) -> dict[int, HourData]:
+        """Download hours together with the values of every minute."""
+        report = SyncReport(device_name=self.name, dry_run=True)
+        try:
+            client = await self._async_connect(report)
+            return await self._async_download(client, needed, report, keep_minutes=True)
+        except ShellyAuthError:
+            self.entry.async_start_reauth(self.hass)
+            raise
+
     # Scheduling
 
     @callback
@@ -173,6 +258,14 @@ class HistorySyncCoordinator:
         ):
             self.entry.async_on_unload(
                 async_at_started(self.hass, self._async_schedule_first_run)
+            )
+        if self.entry.options.get(CONF_AUTO_SYNC, DEFAULT_AUTO_SYNC):
+            self.entry.async_on_unload(
+                async_track_state_change_event(
+                    self.hass,
+                    async_get_sensors(self.hass, self.mac).values(),
+                    self._async_state_changed,
+                )
             )
         if self.phase_netting and not self.dry_run:
             self.entry.async_on_unload(
@@ -204,6 +297,24 @@ class HistorySyncCoordinator:
             self._cancel_timer = None
 
     @callback
+    def _async_state_changed(self, event: Event[EventStateChangedData]) -> None:
+        """Sync if the meter is back after it was away for at least an hour."""
+        old, new = event.data["old_state"], event.data["new_state"]
+        if (
+            old is None
+            or new is None
+            or old.state != STATE_UNAVAILABLE
+            or new.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+            or (new.last_changed - old.last_changed).total_seconds()
+            < MIN_RECOVERY_SECONDS
+        ):
+            return
+        # All entities come back at the same time. The last one starts the timer.
+        self._retries = 0
+        self._async_cancel_timer()
+        self._async_schedule_first_run(self.hass)
+
+    @callback
     def _async_schedule_first_run(self, _: HomeAssistant) -> None:
         delay = self.entry.options.get(CONF_STARTUP_DELAY, DEFAULT_STARTUP_DELAY)
         LOGGER.debug("Automatic sync in %s minutes", delay)
@@ -230,7 +341,7 @@ class HistorySyncCoordinator:
         """Sync without a user waiting for it."""
         self._cancel_timer = None
         try:
-            report = await self.async_sync(notify=False)
+            report = await self.async_sync(notify=False, derived=False)
         except ShellyAuthError:
             return
         except (ShellyConnectionError, SyncInProgressError) as err:
@@ -245,13 +356,19 @@ class HistorySyncCoordinator:
             self._async_notify(report.as_markdown())
         if report.pending:
             self._async_schedule_retry()
+        if self.sync_derived:
+            self.hass.data[DATA_DERIVED].async_schedule()
 
     # Syncing
 
     async def async_sync(
-        self, *, dry_run: bool | None = None, notify: bool = True
+        self, *, dry_run: bool | None = None, notify: bool = True, derived: bool = True
     ) -> SyncReport:
-        """Find and repair missing statistics."""
+        """Find and repair missing statistics.
+
+        Sensors that are calculated from the meter are included, unless the caller
+        takes care of them after syncing other meters.
+        """
         if self._lock.locked():
             raise SyncInProgressError("A sync is already running")
         async with self._lock:
@@ -262,6 +379,10 @@ class HistorySyncCoordinator:
             except ShellyAuthError:
                 self.entry.async_start_reauth(self.hass)
                 raise
+        if derived and self.sync_derived:
+            report.derived = await self.hass.data[DATA_DERIVED].async_run(
+                dry_run=dry_run, mac=self.mac
+            )
         LOGGER.debug("Sync finished: %s", report)
         if notify:
             self._async_notify(report.as_markdown())
@@ -269,6 +390,7 @@ class HistorySyncCoordinator:
 
     @callback
     def _async_notify(self, message: str) -> None:
+        """Show a notification that replaces the last one of this meter."""
         persistent_notification.async_create(
             self.hass,
             message,
@@ -291,13 +413,30 @@ class HistorySyncCoordinator:
         if needed or self.phase_netting:
             client = await self._async_connect(report)
 
+        hours: dict[int, HourData] = {}
         if needed and client:
-            hours = await self._async_download(client, needed, report)
+            hours = await self._async_download(
+                client, needed, report, keep_minutes=self.sync_derived
+            )
             await self._async_repair_energy(report, energy, metadata, hours)
             self._repair_measurements(report, measurements, metadata, hours)
             if report.wrote_backfill:
                 await recorder_io.async_wait_for_commit(self.hass)
                 await self._async_verify(report)
+        if self.sync_derived:
+            self.hass.data[DATA_DERIVED].async_add_result(
+                self.mac,
+                MeterResult(
+                    gaps={
+                        work.entity_id: {
+                            hour for gap in work.gaps for hour in gap.missing
+                        }
+                        for work in (*energy, *measurements)
+                    },
+                    energy=_get_new_sums(report),
+                    hours=hours,
+                ),
+            )
 
         if self.phase_netting and client:
             report.net = await self._async_add_net_statistics(client, report)
@@ -346,8 +485,7 @@ class HistorySyncCoordinator:
 
         now = int(dt_util.utcnow().timestamp())
         end = now // HOUR * HOUR
-        days = self.entry.options.get(CONF_LOOKBACK_DAYS, DEFAULT_LOOKBACK_DAYS)
-        start = read_from = end - days * 24 * HOUR
+        start = read_from = end - self.lookback_days * 24 * HOUR
         while True:
             energy_rows = await recorder_io.async_get_energy_rows(
                 self.hass, energy_ids, read_from, end
@@ -395,7 +533,11 @@ class HistorySyncCoordinator:
         return energy, measurements, metadata
 
     async def _async_download(
-        self, client: ShellyClient, needed: set[int], report: SyncReport
+        self,
+        client: ShellyClient,
+        needed: set[int],
+        report: SyncReport,
+        keep_minutes: bool = False,
     ) -> dict[int, HourData]:
         """Download the needed hours, skipping what the meter can't have."""
         first = report.device_history_start
@@ -408,7 +550,7 @@ class HistorySyncCoordinator:
             start = end = wanted.pop(0)
             while wanted and wanted[0] == end + HOUR:
                 end = wanted.pop(0)
-            hours.update(await client.async_get_hours(start, end + HOUR))
+            hours.update(await client.async_get_hours(start, end + HOUR, keep_minutes))
         return hours
 
     async def _async_repair_energy(
@@ -418,7 +560,6 @@ class HistorySyncCoordinator:
         metadata: dict[str, Any],
         hours: dict[int, HourData],
     ) -> None:
-        tolerance = self.entry.options.get(CONF_TOLERANCE, DEFAULT_TOLERANCE)
         for work in energy:
             for gap in work.gaps:
                 plan = plan_energy(
@@ -426,7 +567,7 @@ class HistorySyncCoordinator:
                     work.rows,
                     hours,
                     work.name,
-                    tolerance_percent=tolerance,
+                    tolerance_percent=self.tolerance,
                     min_tolerance=MIN_TOLERANCE_KWH,
                 )
                 if not plan.changed and plan.unplaced < MIN_TOLERANCE_KWH:
@@ -534,8 +675,8 @@ class HistorySyncCoordinator:
             start, import_sum, export_sum = last
             start += HOUR
         else:
-            days = self.entry.options.get(CONF_LOOKBACK_DAYS, DEFAULT_LOOKBACK_DAYS)
-            start, import_sum, export_sum = end - days * 24 * HOUR, 0.0, 0.0
+            start = end - self.lookback_days * 24 * HOUR
+            import_sum = export_sum = 0.0
 
         result = NetResult(0, None, None, 0.0, 0.0)
         first = report.device_history_start
@@ -560,6 +701,15 @@ class HistorySyncCoordinator:
                 )
                 await recorder_io.async_wait_for_commit(self.hass)
         return result
+
+
+def _get_new_sums(report: SyncReport) -> dict[str, dict[int, EnergyRow]]:
+    """Return all new sums by entity ID, also if they were not written."""
+    sums: dict[str, dict[int, EnergyRow]] = {}
+    for result in report.energy:
+        if result.plan.writable:
+            sums.setdefault(result.entity_id, {}).update(result.plan.rows)
+    return sums
 
 
 class SyncInProgressError(HomeAssistantError):

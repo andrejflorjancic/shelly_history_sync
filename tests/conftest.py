@@ -30,17 +30,18 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from .common import MockConfigEntry
-from .fake_meter import MAC, FakeMeter, power
+from .fake_meter import MAC, FakeMeter
 
 H = 3600
 # 24 October 2026, 00:00 UTC. Daylight saving time ends the night after.
 DAY = int(datetime(2026, 10, 24, tzinfo=UTC).timestamp())
 EPOCH = DAY - 10 * H
+SECOND_MAC = "A0B1C2D3E4F5"
 
 
-def entity_id(key: str) -> str:
+def entity_id(key: str, prefix: str = "meter") -> str:
     """Return the entity ID used for a sensor key."""
-    return f"sensor.meter_{key.split('-')[1]}"
+    return f"sensor.{prefix}_{key.split('-')[1]}"
 
 
 @pytest.fixture
@@ -69,22 +70,50 @@ def fast_retries():
 
 
 @pytest.fixture
+def meters() -> list[FakeMeter]:
+    """Return all meters of a test."""
+    return []
+
+
+@pytest.fixture
 async def meter(
     recorder_mock,
     hass: HomeAssistant,
     enable_custom_integrations: None,
     socket_enabled: None,
+    meters: list[FakeMeter],
 ) -> AsyncGenerator[FakeMeter]:
     """Return a running meter that is set up in the Shelly integration."""
     await hass.config.async_set_time_zone("Europe/Ljubljana")
+    await async_setup_component(hass, "sensor", {})
     meter = FakeMeter(lambda: dt_util.utcnow().timestamp(), EPOCH)
+    meters.append(meter)
+    server = await _async_start(hass, meter)
+    yield meter
+    await server.close()
+
+
+@pytest.fixture
+async def second_meter(
+    hass: HomeAssistant, meter: FakeMeter, meters: list[FakeMeter]
+) -> AsyncGenerator[FakeMeter]:
+    """Return another meter with a smaller load."""
+    second = FakeMeter(meter.clock, EPOCH, SECOND_MAC, "second", 0.4)
+    meters.append(second)
+    server = await _async_start(hass, second)
+    yield second
+    await server.close()
+
+
+async def _async_start(hass: HomeAssistant, meter: FakeMeter) -> TestServer:
+    """Start the web server of a meter and add it to the Shelly integration."""
     server = TestServer(meter.app())
     await server.start_server()
-
+    name = meter.prefix.capitalize()
     shelly = MockConfigEntry(
         domain="shelly",
-        title="Meter",
-        unique_id=MAC,
+        title=name,
+        unique_id=meter.mac,
         data={
             "host": "127.0.0.1",
             "port": server.port,
@@ -95,9 +124,9 @@ async def meter(
     shelly.add_to_hass(hass)
     device = dr.async_get(hass).async_get_or_create(
         config_entry_id=shelly.entry_id,
-        connections={(dr.CONNECTION_NETWORK_MAC, MAC)},
-        identifiers={("shelly", MAC)},
-        name="Meter",
+        connections={(dr.CONNECTION_NETWORK_MAC, meter.mac)},
+        identifiers={("shelly", meter.mac)},
+        name=name,
         model="Shelly Pro 3EM",
         model_id="SPEM-003CEBEU",
     )
@@ -105,19 +134,20 @@ async def meter(
         er.async_get(hass).async_get_or_create(
             "sensor",
             "shelly",
-            f"{MAC}-{key}",
-            suggested_object_id=entity_id(key).removeprefix("sensor."),
+            f"{meter.mac}-{key}",
+            suggested_object_id=entity_id(key, meter.prefix).removeprefix("sensor."),
             config_entry=shelly,
             device_id=device.id,
         )
-    await async_setup_component(hass, "sensor", {})
-    yield meter
-    await server.close()
+    return server
 
 
 @pytest.fixture
 def record(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, meter: FakeMeter
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    meter: FakeMeter,
+    meters: list[FakeMeter],
 ) -> Callable[..., Awaitable[None]]:
     """Return a function that runs Home Assistant for a while.
 
@@ -126,10 +156,20 @@ def record(
     """
 
     def _set_states(now: int, energy_unit: str) -> None:
+        for meter in meters:
+            if meter.offline:
+                for key in (*ENERGY_SENSORS, *MEASUREMENT_SENSORS):
+                    name = entity_id(key, meter.prefix)
+                    attributes = hass.states.get(name).attributes
+                    hass.states.async_set(name, "unavailable", attributes)
+            else:
+                _set_meter_states(meter, now, energy_unit)
+
+    def _set_meter_states(meter: FakeMeter, now: int, energy_unit: str) -> None:
         for key, name in ENERGY_SENSORS.items():
             value = meter.counter(name, now)
             hass.states.async_set(
-                entity_id(key),
+                entity_id(key, meter.prefix),
                 str(value / 1000 if energy_unit == "kWh" else value),
                 {
                     "device_class": "energy",
@@ -137,7 +177,7 @@ def record(
                     "unit_of_measurement": energy_unit,
                 },
             )
-        watts = {phase: power(phase, now - now % 60) for phase in "abc"}
+        watts = {phase: meter.power(phase, now - now % 60) for phase in "abc"}
         amps = {phase: abs(watt) / 230 for phase, watt in watts.items()}
         for key, name in MEASUREMENT_SENSORS.items():
             phase = name[0]
@@ -150,7 +190,7 @@ def record(
             else:
                 value, kind, unit = 229 + now % 7 / 5, "voltage", "V"
             hass.states.async_set(
-                entity_id(key),
+                entity_id(key, meter.prefix),
                 str(value),
                 {
                     "device_class": kind,
@@ -180,7 +220,8 @@ def record(
                 now = period + offset
                 freezer.move_to(dt_util.utc_from_timestamp(now))
                 _set_states(now, energy_unit)
-            await hass.async_block_till_done()
+                # Sensors that are calculated from the meters follow right away.
+                await hass.async_block_till_done()
             freezer.move_to(dt_util.utc_from_timestamp(period + 300))
             get_instance(hass).queue_task(
                 StatisticsTask(dt_util.utc_from_timestamp(period), False)
@@ -196,12 +237,14 @@ def setup_entry(
 ) -> Callable[..., Awaitable[ConfigEntry]]:
     """Return a function that sets up the integration."""
 
-    async def _setup(password: str | None = None, **options) -> ConfigEntry:
+    async def _setup(
+        password: str | None = None, mac: str = MAC, title: str = "Meter", **options
+    ) -> ConfigEntry:
         entry = MockConfigEntry(
             domain=DOMAIN,
-            title="Meter",
-            unique_id=MAC,
-            data={CONF_MAC: MAC} | ({"password": password} if password else {}),
+            title=title,
+            unique_id=mac,
+            data={CONF_MAC: mac} | ({"password": password} if password else {}),
             options={CONF_SENSORS: [*ENERGY_SENSORS, *MEASUREMENT_SENSORS], **options},
         )
         entry.add_to_hass(hass)

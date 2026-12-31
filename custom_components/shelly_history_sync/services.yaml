@@ -9,3 +9,9 @@ sync:
       required: false
       selector:
         boolean:
+sync_all:
+  fields:
+    dry_run:
+      required: false
+      selector:
+        boolean:

@@ -54,14 +54,23 @@ def power(phase: str, at: int) -> float:
 class FakeMeter:
     """Records, counters and HTTP interface of the meter."""
 
-    def __init__(self, clock: Callable[[], float], epoch: int) -> None:
+    def __init__(
+        self,
+        clock: Callable[[], float],
+        epoch: int,
+        mac: str = MAC,
+        prefix: str = "meter",
+        scale: float = 1.0,
+    ) -> None:
         """Initialize the meter. It starts counting at epoch."""
+        self.prefix = prefix
+        self.scale = scale
         self.clock = clock
         self.epoch = epoch
         self.first_record = epoch
         self.auth = False
         self.profile = "triphase"
-        self.mac = MAC
+        self.mac = mac
         self.clock_offset = 0
         self.offline = False
         self.requests: list[tuple[int, int]] = []
@@ -70,12 +79,16 @@ class FakeMeter:
 
     # Measurements
 
+    def power(self, phase: str, at: int) -> float:
+        """Return the average power in W of a minute."""
+        return round(self.scale * power(phase, at), 1)
+
     def energy(self, name: str, start: int, end: int) -> float:
         """Return the energy in Wh of a counter between two times."""
         phases = "abc" if name.startswith("total") else name[0]
         sign = -1 if "ret" in name else 1
         return sum(
-            max(0.0, sign * power(phase, minute)) / 60
+            max(0.0, sign * self.power(phase, minute)) / 60
             for minute in range(start, end, 60)
             for phase in phases
         )
@@ -94,7 +107,7 @@ class FakeMeter:
         """Return netted import and export in kWh."""
         imported = exported = 0.0
         for minute in range(start, end, 60):
-            total = sum(power(phase, minute) for phase in "abc") / 60000
+            total = sum(self.power(phase, minute) for phase in "abc") / 60000
             if total >= 0:
                 imported += total
             else:
@@ -190,7 +203,7 @@ class FakeMeter:
     def _row(self, ts: int) -> str:
         cells = [str(ts)]
         for phase in "abc":
-            watt = power(phase, ts)
+            watt = self.power(phase, ts)
             consumed, returned = max(0, watt) / 60, max(0, -watt) / 60
             amps = abs(watt) / 230
             cells += [

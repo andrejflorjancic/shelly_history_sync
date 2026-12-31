@@ -39,18 +39,22 @@
         "data": {
           "sensors": "Entitete za popravilo",
           "dry_run": "Poskusni zagon",
-          "auto_sync": "Sinhronizacija po zagonu Home Assistanta",
-          "startup_delay": "Zamik po zagonu",
+          "auto_sync": "Samodejna sinhronizacija",
+          "startup_delay": "Zamik pred sinhronizacijo",
           "phase_netting": "Netiranje faz",
+          "sync_derived": "Popravi izračunane senzorje",
+          "exclude_derived": "Izračunani senzorji, ki naj ostanejo nespremenjeni",
           "lookback_days": "Obdobje preverjanja",
           "tolerance": "Dovoljena razlika"
         },
         "data_description": {
           "sensors": "Na seznamu so samo omogočene entitete tega števca.",
           "dry_run": "Samo poročilo o tem, kaj bi se spremenilo. V bazo se nič ne zapiše.",
-          "auto_sync": "Po vsakem zagonu poišče izpad in ga popravi, ko je znova zabeležena ena polna ura.",
+          "auto_sync": "Po vsakem zagonu in ko je števec po več kot eni uri znova dosegljiv, poišče izpad in ga popravi, ko je znova zabeležena ena polna ura.",
           "startup_delay": "Čas, da postaneta omrežje in števec dosegljiva.",
           "phase_netting": "Doda dve statistiki s prejemom in oddajo, netiranima prek treh faz, na primer za sončno elektrarno. Obstoječe entitete se ne spremenijo. Posodablja se vsako uro, ko je poskusni zagon izklopljen.",
+          "sync_derived": "Popravi tudi skupinske senzorje in senzorje s predlogo (template), ki se izračunajo iz tega števca. Najdejo se samodejno.",
+          "exclude_derived": "Skupinski senzorji in senzorji s predlogo, katerih statistike se ne smejo spremeniti.",
           "lookback_days": "Kako daleč nazaj naj išče manjkajoče ure. Števec hrani podatke vsaj 45 dni.",
           "tolerance": "Če se števec in baza v času izpada razlikujeta za več kot toliko, se izpad preskoči."
         }
@@ -78,6 +82,9 @@
     "entry_not_loaded": {
       "message": "Konfiguracijski vnos {entry_id} ne obstaja ali ni naložen."
     },
+    "no_meters_loaded": {
+      "message": "Noben števec ni nastavljen ali naložen."
+    },
     "sync_failed": {
       "message": "Sinhronizacija ni uspela: {error}"
     }
@@ -95,18 +102,22 @@
         "data": {
           "sensors": "Entitete za popravilo",
           "dry_run": "Poskusni zagon",
-          "auto_sync": "Sinhronizacija po zagonu Home Assistanta",
-          "startup_delay": "Zamik po zagonu",
+          "auto_sync": "Samodejna sinhronizacija",
+          "startup_delay": "Zamik pred sinhronizacijo",
           "phase_netting": "Netiranje faz",
+          "sync_derived": "Popravi izračunane senzorje",
+          "exclude_derived": "Izračunani senzorji, ki naj ostanejo nespremenjeni",
           "lookback_days": "Obdobje preverjanja",
           "tolerance": "Dovoljena razlika"
         },
         "data_description": {
           "sensors": "Na seznamu so samo omogočene entitete tega števca.",
           "dry_run": "Samo poročilo o tem, kaj bi se spremenilo. V bazo se nič ne zapiše.",
-          "auto_sync": "Po vsakem zagonu poišče izpad in ga popravi, ko je znova zabeležena ena polna ura.",
+          "auto_sync": "Po vsakem zagonu in ko je števec po več kot eni uri znova dosegljiv, poišče izpad in ga popravi, ko je znova zabeležena ena polna ura.",
           "startup_delay": "Čas, da postaneta omrežje in števec dosegljiva.",
           "phase_netting": "Doda dve statistiki s prejemom in oddajo, netiranima prek treh faz, na primer za sončno elektrarno. Obstoječe entitete se ne spremenijo. Posodablja se vsako uro, ko je poskusni zagon izklopljen.",
+          "sync_derived": "Popravi tudi skupinske senzorje in senzorje s predlogo (template), ki se izračunajo iz tega števca. Najdejo se samodejno.",
+          "exclude_derived": "Skupinski senzorji in senzorji s predlogo, katerih statistike se ne smejo spremeniti.",
           "lookback_days": "Kako daleč nazaj naj išče manjkajoče ure. Števec hrani podatke vsaj 45 dni.",
           "tolerance": "Če se števec in baza v času izpada razlikujeta za več kot toliko, se izpad preskoči."
         }
@@ -125,6 +136,16 @@
         "dry_run": {
           "name": "Poskusni zagon",
           "description": "Za ta zagon preglasi nastavitev poskusnega zagona."
+        }
+      }
+    },
+    "sync_all": {
+      "name": "Sinhroniziraj vse števce",
+      "description": "Zaporedoma sinhronizira vse števce, nato popravi skupinske senzorje in senzorje s predlogo, ki se izračunajo iz njih. Vrne podrobno poročilo.",
+      "fields": {
+        "dry_run": {
+          "name": "Poskusni zagon",
+          "description": "Za ta zagon preglasi nastavitev poskusnega zagona vseh števcev."
         }
       }
     }

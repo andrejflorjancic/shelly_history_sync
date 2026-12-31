@@ -8,6 +8,7 @@ from typing import Any
 from homeassistant.util import dt as dt_util
 
 from .const import HOUR
+from .derived_evaluator import DerivedSensor, GroupFormula
 from .planner import EnergyPlan, Status
 
 STATUS_TEXT = {
@@ -64,6 +65,199 @@ class NetResult:
 
 
 @dataclass(slots=True)
+class DerivedEnergyResult(EnergyResult):
+    """One outage of an energy sensor that is calculated from meters."""
+
+    dry_run: bool = True
+    unrepaired: list[str] = field(default_factory=list)
+    """Meters whose own statistics were not repaired yet."""
+
+
+@dataclass(slots=True)
+class DerivedMeasurementResult(MeasurementResult):
+    """Missing hours of another sensor that is calculated from meters."""
+
+    unit: str | None = None
+    rows: dict[int, tuple[float, float, float]] = field(default_factory=dict)
+    """New (mean, min, max) by hour."""
+    dry_run: bool = True
+    verified: bool | None = None
+
+
+@dataclass(slots=True)
+class DerivedReport:
+    """What was found and done for group and template sensors."""
+
+    sensors: list[DerivedSensor] = field(default_factory=list)
+    energy: list[DerivedEnergyResult] = field(default_factory=list)
+    measurements: list[DerivedMeasurementResult] = field(default_factory=list)
+    skipped: dict[str, str] = field(default_factory=dict)
+    """Reasons by entity ID. They complete a sentence like "this sensor ..."."""
+    constants: dict[str, str] = field(default_factory=dict)
+    """Helpers whose current value was used."""
+    errors: dict[str, str] = field(default_factory=dict)
+    """Errors by the name of the meter."""
+    failure: str | None = None
+    """Set if nothing could be done at all."""
+
+    @property
+    def has_results(self) -> bool:
+        """Return True if anything can be repaired, or was."""
+        return any(result.plan.writable for result in self.energy) or any(
+            result.rows for result in self.measurements
+        )
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return the report as response data for the action."""
+        return {
+            "sensors": [
+                {
+                    "entity_id": sensor.entity_id,
+                    "type": (
+                        "group"
+                        if isinstance(sensor.formula, GroupFormula)
+                        else "template"
+                    ),
+                    "level": sensor.level,
+                    "sources": list(sensor.sources),
+                }
+                for sensor in self.sensors
+            ],
+            "energy": [
+                _energy_dict(result, result.dry_run) | {"unrepaired": result.unrepaired}
+                for result in self.energy
+            ],
+            "measurements": [
+                _measurement_dict(result, result.dry_run)
+                | {
+                    "verified": result.verified,
+                    "unit": result.unit,
+                    "hours": [
+                        {
+                            "start": _iso(hour),
+                            "mean": round(mean, 3),
+                            "min": round(low, 3),
+                            "max": round(high, 3),
+                        }
+                        for hour, (mean, low, high) in sorted(result.rows.items())
+                    ],
+                }
+                for result in self.measurements
+            ],
+            "skipped": [
+                {"entity_id": entity_id, "reason": reason}
+                for entity_id, reason in self.skipped.items()
+            ],
+            "constants": self.constants,
+            "errors": [
+                {"device": name, "error": error} for name, error in self.errors.items()
+            ],
+            "failure": self.failure,
+        }
+
+    def as_markdown(self) -> str:
+        """Return the report as notification text."""
+        parts: list[str] = []
+        if self.failure:
+            parts.append(f"**Calculated sensors were not repaired:** {self.failure}")
+        lines = [self._energy_line(result) for result in self.energy]
+        lines += [self._measurement_line(result) for result in self.measurements]
+        if lines:
+            parts.append("**Sensors calculated from meters**\n" + "\n".join(lines))
+        if self.constants:
+            values = ", ".join(
+                f"`{entity_id}` ({value})"
+                for entity_id, value in self.constants.items()
+            )
+            parts.append(
+                "The current value of these helpers was used, because their history is "
+                f"not known: {values}"
+            )
+        for name, error in self.errors.items():
+            parts.append(f"**No data from {name}:** {error}")
+        if self.skipped:
+            parts.append(
+                "**Not supported**\n"
+                + "\n".join(
+                    f"- `{entity_id}` {reason}."
+                    for entity_id, reason in self.skipped.items()
+                )
+            )
+        return "\n\n".join(parts)
+
+    def _energy_line(self, result: DerivedEnergyResult) -> str:
+        plan = result.plan
+        text = _status_text(plan.status, result.dry_run)
+        missing = plan.gap.missing
+        line = (
+            f"- `{result.entity_id}`: {format_time(missing[0])} to "
+            f"{format_time(missing[-1] + HOUR)} {text}"
+            f"\n  - Calculated {plan.device_energy:.3f} kWh, "
+            f"database {plan.database_energy:.3f} kWh"
+        )
+        if result.unrepaired:
+            line += (
+                f"\n  - Not repaired yet: {', '.join(result.unrepaired)}. Its energy "
+                "stays in the first hour after the outage until it is synced as well."
+            )
+        return line + _check_text(result.verified)
+
+    def _measurement_line(self, result: DerivedMeasurementResult) -> str:
+        return _measurement_line(result, result.dry_run) + _check_text(result.verified)
+
+
+def _status_text(status: Status, dry_run: bool) -> str:
+    text = STATUS_TEXT[status]
+    return text if dry_run else STATUS_TEXT_WRITTEN.get(status, text)
+
+
+def _check_text(verified: bool | None) -> str:
+    if verified is False:
+        return "\n  - **The check after writing failed. See the log.**"
+    return ""
+
+
+def _measurement_line(result: MeasurementResult, dry_run: bool) -> str:
+    verb = "can be filled" if dry_run else "filled"
+    return (
+        f"- `{result.entity_id}`: {result.available} of {result.missing} "
+        f"missing hours {verb}"
+    )
+
+
+def _energy_dict(result: EnergyResult, dry_run: bool) -> dict[str, Any]:
+    plan = result.plan
+    return {
+        "entity_id": result.entity_id,
+        "status": plan.status.value,
+        "written": not dry_run and plan.writable,
+        "verified": result.verified,
+        "from": _iso(plan.gap.missing[0]),
+        "to": _iso(plan.gap.missing[-1] + HOUR),
+        "missing_hours": len(plan.gap.missing),
+        "missing_minutes_on_device": plan.missing_minutes,
+        "device_kwh": round(plan.device_energy, 3),
+        "database_kwh": round(plan.database_energy, 3),
+        "calculated_final_sum": round(plan.calculated_sum, 3),
+        "database_final_sum": round(plan.final_sum, 3),
+        "unplaced_kwh": round(plan.unplaced, 3),
+        "hours": [
+            {"start": _iso(hour), "sum": round(row.sum, 3)}
+            for hour, row in sorted(plan.rows.items())
+        ],
+    }
+
+
+def _measurement_dict(result: MeasurementResult, dry_run: bool) -> dict[str, Any]:
+    return {
+        "entity_id": result.entity_id,
+        "missing_hours": result.missing,
+        "available_hours": result.available,
+        "written": not dry_run and result.available > 0,
+    }
+
+
+@dataclass(slots=True)
 class SyncReport:
     """Everything a sync found and did."""
 
@@ -76,6 +270,8 @@ class SyncReport:
     """Entities whose outage has no complete hour after it yet."""
     no_statistics: list[str] = field(default_factory=list)
     device_history_start: int | None = None
+    derived: DerivedReport | None = None
+    """Group and template sensors, if they are repaired as well."""
 
     @property
     def found_gaps(self) -> bool:
@@ -103,36 +299,9 @@ class SyncReport:
             "device_history_start": (
                 _iso(self.device_history_start) if self.device_history_start else None
             ),
-            "energy": [
-                {
-                    "entity_id": result.entity_id,
-                    "status": result.plan.status.value,
-                    "written": not self.dry_run and result.plan.writable,
-                    "verified": result.verified,
-                    "from": _iso(result.plan.gap.missing[0]),
-                    "to": _iso(result.plan.gap.missing[-1] + HOUR),
-                    "missing_hours": len(result.plan.gap.missing),
-                    "missing_minutes_on_device": result.plan.missing_minutes,
-                    "device_kwh": round(result.plan.device_energy, 3),
-                    "database_kwh": round(result.plan.database_energy, 3),
-                    "calculated_final_sum": round(result.plan.calculated_sum, 3),
-                    "database_final_sum": round(result.plan.final_sum, 3),
-                    "unplaced_kwh": round(result.plan.unplaced, 3),
-                    "hours": [
-                        {"start": _iso(hour), "sum": round(row.sum, 3)}
-                        for hour, row in sorted(result.plan.rows.items())
-                    ],
-                }
-                for result in self.energy
-            ],
+            "energy": [_energy_dict(result, self.dry_run) for result in self.energy],
             "measurements": [
-                {
-                    "entity_id": result.entity_id,
-                    "missing_hours": result.missing,
-                    "available_hours": result.available,
-                    "written": not self.dry_run and result.available > 0,
-                }
-                for result in self.measurements
+                _measurement_dict(result, self.dry_run) for result in self.measurements
             ],
             "phase_netting": (
                 {
@@ -147,6 +316,7 @@ class SyncReport:
             ),
             "pending": self.pending,
             "no_statistics": self.no_statistics,
+            "derived": self.derived.as_dict() if self.derived else None,
         }
 
     def as_markdown(self) -> str:
@@ -164,11 +334,8 @@ class SyncReport:
             parts.append("\n".join(self._energy_line(result) for result in results))
 
         if self.measurements:
-            verb = "can be filled" if self.dry_run else "filled"
             lines = [
-                f"- `{result.entity_id}`: {result.available} of {result.missing} "
-                f"missing hours {verb}"
-                for result in self.measurements
+                _measurement_line(result, self.dry_run) for result in self.measurements
             ]
             parts.append("**Voltage, current and power**\n" + "\n".join(lines))
 
@@ -180,7 +347,9 @@ class SyncReport:
                 f"export {self.net.exported:.2f} kWh)"
             )
         if not self.found_gaps and not self.pending:
-            parts.append("No missing hours were found.")
+            repaired = self.derived and self.derived.has_results
+            meter = " for the meter itself" if repaired else ""
+            parts.append(f"No missing hours were found{meter}.")
         if self.pending:
             parts.append(
                 "**Not finished yet:** the last outage can only be repaired once "
@@ -198,6 +367,8 @@ class SyncReport:
                 "The oldest record on the meter is from "
                 f"{format_time(self.device_history_start)}."
             )
+        if self.derived and (text := self.derived.as_markdown()):
+            parts.append(text)
         return "\n\n".join(parts)
 
     def _energy_by_period(self) -> dict[tuple[int, int], list[EnergyResult]]:
@@ -209,9 +380,7 @@ class SyncReport:
 
     def _energy_line(self, result: EnergyResult) -> str:
         plan = result.plan
-        text = STATUS_TEXT[plan.status]
-        if not self.dry_run:
-            text = STATUS_TEXT_WRITTEN.get(plan.status, text)
+        text = _status_text(plan.status, self.dry_run)
         line = f"- `{result.entity_id}`: {text}"
         if plan.status is not Status.NO_DATA:
             line += (
@@ -227,6 +396,4 @@ class SyncReport:
                 f"because {plan.missing_minutes} minutes are missing on the meter. "
                 "It stays in the first hour after the outage."
             )
-        if result.verified is False:
-            line += "\n  - **The check after writing failed. See the log.**"
-        return line
+        return line + _check_text(result.verified)

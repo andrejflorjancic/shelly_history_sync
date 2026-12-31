@@ -7,7 +7,7 @@ MariaDB, SQLite and PostgreSQL. There is no SQL here.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -49,6 +49,18 @@ UNIT_CONVERTERS = {
     "A": ElectricCurrentConverter,
 }
 WORK_UNITS = {converter.UNIT_CLASS: unit for unit, converter in UNIT_CONVERTERS.items()}
+
+
+def get_converter(
+    from_unit: str | None, to_unit: str | None
+) -> Callable[[float], float] | None:
+    """Return a function that converts between two units, or None if there is none."""
+    if from_unit == to_unit:
+        return lambda value: value
+    for converter in UNIT_CONVERTERS.values():
+        if from_unit in converter.VALID_UNITS and to_unit in converter.VALID_UNITS:
+            return converter.converter_factory(from_unit, to_unit)
+    return None
 
 
 async def async_get_metadata(
@@ -140,13 +152,12 @@ def import_energy(
 def import_measurements(
     hass: HomeAssistant,
     metadata: StatisticMetaData,
-    unit: str,
+    unit: str | None,
     rows: Mapping[int, MeasurementRow],
 ) -> None:
     """Queue (mean, min, max) values of an existing measurement sensor."""
-    convert = UNIT_CONVERTERS[unit].converter_factory(
-        unit, metadata["unit_of_measurement"]
-    )
+    convert = get_converter(unit, metadata["unit_of_measurement"])
+    assert convert is not None
     async_import_statistics(
         hass,
         metadata,

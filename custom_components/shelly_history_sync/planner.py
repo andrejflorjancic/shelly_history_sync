@@ -189,8 +189,13 @@ def plan_energy(
     *,
     tolerance_percent: float,
     min_tolerance: float,
+    signed: bool = False,
 ) -> EnergyPlan:
-    """Work out the new sums for one outage. `recorded` must be in kWh."""
+    """Work out the new sums for one outage. `recorded` must be in kWh.
+
+    A meter's counters only go up. Set `signed` for a total that may also go down,
+    for example import minus export.
+    """
     base = recorded[gap.base]
     anchor = recorded[gap.anchor]
     energy = {
@@ -215,12 +220,13 @@ def plan_energy(
         return plan
 
     difference = plan.database_energy - plan.device_energy
+    volume = sum(abs(value) for value in energy.values())
     allowed = max(
         min_tolerance,
-        tolerance_percent / 100 * max(plan.database_energy, plan.device_energy),
+        tolerance_percent / 100 * max(abs(plan.database_energy), volume),
     )
-    scale = 1.0
-    if plan.database_energy < 0 or difference < -allowed:
+    correction = 0.0
+    if (plan.database_energy < 0 and not signed) or difference < -allowed:
         plan.status = Status.MISMATCH
         return plan
     if difference > allowed:
@@ -230,10 +236,10 @@ def plan_energy(
         # The meter no longer has all records. Place what is known and leave the
         # rest where Home Assistant put it rather than inventing a distribution.
         plan.status = Status.PARTIAL
-    elif plan.device_energy > 0:
+    elif volume > 0:
         # Home Assistant trails the meter by up to a minute, so the totals never
         # match exactly. Spread that small rest so that the final sum stays put.
-        scale = plan.database_energy / plan.device_energy
+        correction = difference / volume
 
     # The state is the meter reading. It moves in step with the sum unless the
     # meter was reset.
@@ -247,11 +253,13 @@ def plan_energy(
 
     total = base.sum
     for hour in gap.rewrite:
-        total += energy[hour] * scale
-        if (existing := recorded.get(hour)) is not None:
-            # Whatever was recorded before Home Assistant stopped did happen.
-            total = max(total, existing.sum)
-        total = min(total, anchor.sum)
+        total += energy[hour] + correction * abs(energy[hour])
+        existing = recorded.get(hour)
+        if not signed:
+            if existing is not None:
+                # Whatever was recorded before Home Assistant stopped did happen.
+                total = max(total, existing.sum)
+            total = min(total, anchor.sum)
         if state_offset is not None:
             state = total + state_offset
         else:

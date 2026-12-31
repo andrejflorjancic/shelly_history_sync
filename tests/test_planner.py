@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from math import isnan
+
 import pytest
 
 from custom_components.shelly_history_sync.meter_data import (
@@ -39,10 +41,16 @@ def _rows(**sums: float) -> dict[int, EnergyRow]:
     }
 
 
-def _plan(rows, device, tolerance=5):
+def _plan(rows, device, tolerance=5, signed=False):
     (gap,) = find_gaps(rows)
     return plan_energy(
-        gap, rows, device, "total_act", tolerance_percent=tolerance, min_tolerance=0.1
+        gap,
+        rows,
+        device,
+        "total_act",
+        tolerance_percent=tolerance,
+        min_tolerance=0.1,
+        signed=signed,
     )
 
 
@@ -164,6 +172,41 @@ def test_sums_never_decrease() -> None:
     plan = _plan(rows, _hours(h2=0.3, h3=0.2, h4=0.1, h5=0.1, h6=0.1, h7=0.1, h8=3))
     sums = [10, *(row.sum for row in plan.rows.values()), 14]
     assert sums == sorted(sums)
+
+
+def test_total_that_goes_down() -> None:
+    """Import minus export can go down. A counter of the meter can't."""
+    rows = _rows(h1=10, h2=10, h5=9.06)
+    device = _hours(h2=0, h3=2, h4=-3, h5=0)
+    plan = _plan(rows, device, signed=True)
+    assert plan.status is Status.OK
+    # The difference of 0.06 kWh is spread by how much was going on in an hour.
+    assert [row.sum for row in plan.rows.values()] == pytest.approx([10, 12.024, 9.06])
+    assert [row.state for row in plan.rows.values()] == pytest.approx(
+        [110, 112.024, 109.06]
+    )
+    assert _plan(rows, device).status is Status.MISMATCH
+
+
+def test_values_of_every_minute() -> None:
+    """They are only kept on request, and missing minutes stay empty."""
+    meter = FakeMeter(lambda: 10 * H, 0)
+    lines = [",".join(COLUMNS), *(meter._row(ts) for ts in range(H, 2 * H, 60))]
+    del lines[31]
+    hours: dict[int, HourData] = {}
+    aggregate(hours, parse_csv("\n".join(lines)))
+    assert hours[H].series == {}
+    hours.clear()
+    aggregate(hours, parse_csv("\n".join(lines)), keep_minutes=True)
+    series = hours[H].series
+    assert {len(values) for values in series.values()} == {60}
+    assert [minute for minute in range(60) if isnan(series["b_voltage"][minute])] == [
+        30
+    ]
+    assert series["a_act_power"][7] == pytest.approx(
+        meter.power("a", H + 7 * 60), abs=0.01
+    )
+    assert series.keys() == hours[H].energy.keys() | hours[H].measurements.keys()
 
 
 def test_csv() -> None:
